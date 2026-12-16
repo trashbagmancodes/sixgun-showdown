@@ -1,0 +1,57 @@
+name: Add Railway static site to main
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Add built site to the repo root
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SRC="https://sixgun-showdown-dnspyx-preview.freebuff.site"
+          rm -rf assets
+          mkdir -p assets
+          curl -fsSL --retry 4 -H 'Cache-Control: no-cache' "$SRC/" -o index.html
+          grep -q 'src="/assets/index-' index.html
+          grep -q 'href="/assets/index-' index.html
+          if grep -q '/sixgun-showdown/' index.html; then
+            echo "index.html still has the GitHub Pages base path"
+            exit 1
+          fi
+          curl -fsSL --retry 4 -H 'Cache-Control: no-cache' "$SRC/favicon.svg" -o favicon.svg
+          for path in $(grep -oE '/assets/[A-Za-z0-9._-]+\.(js|css)' index.html | sort -u); do
+            name="${path#/assets/}"
+            curl -fsSL --retry 4 -H 'Cache-Control: no-cache' "$SRC$path" -o "assets/$name"
+          done
+          for name in $(grep -hoE 'url\(/assets/[A-Za-z0-9._-]+\)' assets/*.css | sed -E 's#url\(/assets/(.*)\)#\1#' | sort -u); do
+            curl -fsSL --retry 4 -H 'Cache-Control: no-cache' "$SRC/assets/$name" -o "assets/$name"
+          done
+          if head -c 100 assets/*.js assets/*.css | grep -qi '<!doctype'; then
+            echo "Asset download returned HTML instead of the built file"
+            exit 1
+          fi
+          test -s index.html
+          test -s favicon.svg
+          test -n "$(ls assets/*.js)"
+          test -n "$(ls assets/*.css)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html favicon.svg assets
+          if git diff --cached --quiet; then
+            echo "Static files already up to date."
+            exit 0
+          fi
+          git commit -m "Add built Sixgun Showdown static site for Railway"
+          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
