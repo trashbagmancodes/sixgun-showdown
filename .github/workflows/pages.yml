@@ -1,0 +1,50 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Copy the built site
+        run: |
+          set -euo pipefail
+          SRC="https://sixgun-showdown-dnspyx.freebuff.site"
+          BASE="/sixgun-showdown"
+          mkdir -p site/assets
+          curl -fsSL --retry 4 "$SRC/" -o site/index.html
+          sed -i "s#\"/assets/#\"$BASE/assets/#g; s#\"/favicon.svg\"#\"$BASE/favicon.svg\"#g" site/index.html
+          curl -fsSL --retry 4 "$SRC/favicon.svg" -o site/favicon.svg
+          for path in $(grep -oE '/assets/[A-Za-z0-9._-]+\.(js|css)' site/index.html | sort -u); do
+            name="${path#/assets/}"
+            curl -fsSL --retry 4 "$SRC$path" -o "site/assets/$name"
+          done
+          for name in $(grep -hoE 'url\(/assets/[A-Za-z0-9._-]+\)' site/assets/*.css | sed -E 's#url\(/assets/(.*)\)#\1#' | sort -u); do
+            curl -fsSL --retry 4 "$SRC/assets/$name" -o "site/assets/$name"
+          done
+          sed -i "s#url(/assets/#url($BASE/assets/#g" site/assets/*.css
+          touch site/.nojekyll
+          test -s site/index.html
+          test -n "$(ls site/assets/*.js)"
+          test -n "$(ls site/assets/*.css)"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
